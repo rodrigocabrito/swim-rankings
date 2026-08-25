@@ -30,12 +30,13 @@ echo.
 echo   Then press any key here to start the refresh...
 pause >nul
 
-rem Rotational refresh: re-download only a batch of the stalest clubs so each run
-rem stays small and swimrankings doesn't rate-limit (502). The other clubs keep
-rem their existing files, so the site stays complete. All clubs cycle over weeks.
+rem Full refresh: clear and re-download every club. A full ~404-file run completes
+rem fine (the earlier "rate-limit at ~95" was a false-502 detection bug, now fixed).
+rem If a run is ever interrupted, run recover.bat instead (resumes, keeps files).
+rem (rotate-downloads.js is still available for a lighter partial run if ever needed.)
 echo.
-echo Selecting the stalest clubs to refresh this run...
-call node rotate-downloads.js
+echo Clearing previous downloads for a full refresh...
+if exist "%~dp0downloads\*.xlsx" del /q "%~dp0downloads\*.xlsx"
 
 echo.
 echo [1/3] Downloading from swimrankings...
