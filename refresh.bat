@@ -30,13 +30,12 @@ echo.
 echo   Then press any key here to start the refresh...
 pause >nul
 
-rem Start fresh: clear last run's downloads and parsed files so this pull is
-rem current. (If a run is interrupted by 502s, DON'T re-run this bat - instead run
-rem "node scrape-cdp.js" directly, which resumes and keeps what's already downloaded.)
+rem Rotational refresh: re-download only a batch of the stalest clubs so each run
+rem stays small and swimrankings doesn't rate-limit (502). The other clubs keep
+rem their existing files, so the site stays complete. All clubs cycle over weeks.
 echo.
-echo Clearing previous downloads for a fresh pull...
-if exist "%~dp0downloads\*.xlsx" del /q "%~dp0downloads\*.xlsx"
-if exist "%~dp0parsed\*.json" del /q "%~dp0parsed\*.json"
+echo Selecting the stalest clubs to refresh this run...
+call node rotate-downloads.js
 
 echo.
 echo [1/3] Downloading from swimrankings...

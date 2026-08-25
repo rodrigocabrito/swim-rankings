@@ -50,8 +50,8 @@ The weekly cycle:
 
 1. **Windows Task Scheduler** launches `refresh.bat` weekly (with catch‑up if the laptop was off).
 2. A debug Chrome opens; the user solves the Cloudflare checkbox **once**.
-3. `scrape-cdp.js` attaches to that Chrome and downloads all clubs' Excel files (throttled, with resume + back‑off if swimrankings rate‑limits).
-4. `parse.js` turns the Excel files into JSON (top‑10 per event + Hall of Fame).
+3. `rotate-downloads.js` picks a **batch of the stalest clubs** (default 20); `scrape-cdp.js` attaches to that Chrome and downloads **only that batch** (throttled, with resume + back‑off). Keeping each run small avoids swimrankings' rate‑limiting (502s); all clubs cycle over ~5 weeks, and the ones not refreshed keep their existing data.
+4. `parse.js` turns all the Excel files into JSON (top‑10 per event + Hall of Fame).
 5. `upload.js` writes everything to **Firestore**.
 6. The **website reads from Firestore** and is always online — independent of the laptop.
 
@@ -82,9 +82,10 @@ If some downloads fail (e.g. temporary `502`s), `recover.bat` re‑runs only the
 ```
 clubs.json            Configurable club list (id, name, code) — add clubs here
 scrape-cdp.js         Downloads swimrankings Excel files via an attached Chrome
+rotate-downloads.js   Picks the stalest batch of clubs to refresh (rotational update)
 parse.js              Excel → JSON (top-10 per event) + Hall of Fame + new-city detector
 upload.js             Uploads parsed JSON to Firestore
-refresh.bat           Weekly: clear → scrape → parse → upload
+refresh.bat           Weekly: rotate stalest batch → scrape → parse → upload
 recover.bat           Re-download only files that failed, then re-upload
 known-cities.json     Ledger of meet cities already seen (to flag new foreign ones)
 
