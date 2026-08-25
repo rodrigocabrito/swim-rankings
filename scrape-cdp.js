@@ -71,16 +71,20 @@ async function ensureRealPage(page, label) {
   return false;
 }
 
-// Detect a swimrankings server error page (502/503/504) so we can back off
-// instead of hammering — the usual cause of a bulk run failing partway.
-async function isServerError(page) {
+// Detect an actual server-error page. We rely on the HTTP status code (passed in)
+// as the primary signal; the text check only looks for distinctive error PHRASES —
+// never bare "502"/"503"/"504", which legitimately appear in swim times, points,
+// IDs etc. and were causing false positives on valid ranking pages.
+async function isServerError(page, httpStatus) {
+  if (httpStatus && httpStatus >= 500) return true;
   return page
     .evaluate(() => {
       const t = ((document.title || '') + ' ' + (document.body?.innerText || '')).toLowerCase();
       return (
-        t.includes('502') || t.includes('bad gateway') ||
-        t.includes('503') || t.includes('service unavailable') ||
-        t.includes('504') || t.includes('gateway time-out')
+        t.includes('bad gateway') ||
+        t.includes('service unavailable') ||
+        t.includes('gateway time-out') ||
+        t.includes('gateway timeout')
       );
     })
     .catch(() => false);
@@ -154,17 +158,18 @@ async function main() {
         let status = 'ERROR', bytes = 0;
         for (let attempt = 1; attempt <= 3; attempt++) {
           try {
-            await page.goto(urlFor(club.id, g.v, course), { waitUntil: 'domcontentloaded', timeout: 60000 });
-            if (await isServerError(page)) {
+            const resp = await page.goto(urlFor(club.id, g.v, course), { waitUntil: 'domcontentloaded', timeout: 60000 });
+            const httpStatus = resp ? resp.status() : 0;
+            if (await isServerError(page, httpStatus)) {
               serverStreak++;
               const backoff = Math.min(30000 * serverStreak, 180000);
-              log(`  🛑 server error (502/503) — backing off ${Math.round(backoff / 1000)}s (attempt ${attempt})`);
+              log(`  🛑 server error (HTTP ${httpStatus || '?'}) — backing off ${Math.round(backoff / 1000)}s (attempt ${attempt})`);
               status = 'SERVER_ERROR';
               await sleep(backoff);
               continue;
             }
             if (!(await ensureRealPage(page, label))) {
-              if (await isServerError(page)) { status = 'SERVER_ERROR'; serverStreak++; await sleep(30000); continue; }
+              if (await isServerError(page, httpStatus)) { status = 'SERVER_ERROR'; serverStreak++; await sleep(30000); continue; }
               status = 'BLOCKED';
               await sleep(10000);
               continue;
