@@ -18,6 +18,7 @@ export const CITY_COUNTRY = {
   Copenhagen: 'DEN',
   Cordoba: 'ESP',
   Daegu: 'KOR',
+  Dakar: 'SEN',
   Doha: 'QAT',
   Dublin: 'IRL',
   Eindhoven: 'NED',
