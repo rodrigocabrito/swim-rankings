@@ -30,6 +30,15 @@ function fmtDate(iso) {
   return d && m && y ? `${d}/${m}/${y}` : iso;
 }
 
+// Swims from the last 9 months get a "NEW" label next to the time.
+const RECENT_MONTHS = 9;
+function recentCutoff() {
+  const d = new Date();
+  d.setMonth(d.getMonth() - RECENT_MONTHS);
+  return d.toISOString().slice(0, 10);
+}
+const isRecent = (iso, cutoff) => !!iso && iso >= cutoff;
+
 function HofTable({ title, rows, highlight }) {
   return (
     <div className={`event${highlight ? ' hof-overall' : ''}`}>
@@ -108,6 +117,7 @@ export default function ClubView({ code, clubName, rankings, hof }) {
       : e.type === 'individual' && e.stroke === stroke
   );
   const isRelay = stroke === 'Rel';
+  const cutoff = recentCutoff();
   const showRudolph = course === 'LCM';
 
   // pill as <a> (href for share/no-JS) but onClick sets state instantly.
@@ -213,7 +223,7 @@ export default function ClubView({ code, clubName, rankings, hof }) {
                     <th></th>
                     <th>{isRelay ? 'Equipa' : 'Nome'}</th>
                     {!isRelay && <th className="c">Ano</th>}
-                    <th className="c">Tempo</th>
+                    <th className="c time-col">Tempo</th>
                     <th className="c">FINA</th>
                     {showRudolph && <th className="c">Rudolph</th>}
                     <th className="c">Data</th>
@@ -226,7 +236,14 @@ export default function ClubView({ code, clubName, rankings, hof }) {
                       <td className={`rank${medalCls(s.rank ?? i + 1)}`}>{s.rank ?? i + 1}</td>
                       <td>{s.name}</td>
                       {!isRelay && <td className="c">{s.birthYear ?? ''}</td>}
-                      <td className="time c">{s.time}</td>
+                      <td className="time time-col c">
+                        <span className="time-wrap">
+                          {s.time}
+                          {isRecent(s.meetDate, cutoff) && (
+                            <span className="recent-tag" title="Tempo feito nos últimos 9 meses">NEW</span>
+                          )}
+                        </span>
+                      </td>
                       <td className="c">{s.points ?? ''}</td>
                       {showRudolph && <td className="c">{s.rudolphPoints ?? ''}</td>}
                       <td className="cell-meta c">{fmtDate(s.meetDate)}</td>

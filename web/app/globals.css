@@ -361,6 +361,25 @@ td.rank.medal-2 { color: var(--silver); font-weight: 750; }
 td.rank.medal-3 { color: var(--bronze); font-weight: 750; }
 
 td.time { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--text); }
+.time-col { padding-right: 62px; } /* room for the NEW tag on every row */
+.time-wrap { position: relative; display: inline-block; }
+.recent-tag {
+  position: absolute;
+  left: 100%;
+  top: 50%;
+  transform: translateY(-50%);
+  margin-left: 8px;
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #7a5200;
+  background: #fdefc0;
+  padding: 2px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+:root[data-theme='dark'] .recent-tag { color: var(--gold); background: rgba(240, 180, 41, 0.16); }
 /* Center a column's header and cells together so they line up under the label. */
 th.c, td.c { text-align: center; }
 td.c { font-variant-numeric: tabular-nums; }
