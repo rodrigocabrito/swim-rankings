@@ -1,5 +1,6 @@
 import './globals.css';
-import ThemeToggle from './ThemeToggle';
+import { LangProvider } from '../lib/i18n';
+import { SiteHeader, SiteFooter } from './SiteChrome';
 
 export const metadata = {
   title: 'Rankings de Natação — Portugal',
@@ -24,16 +25,11 @@ export default function RootLayout({ children }) {
     <html lang="pt" suppressHydrationWarning>
       <body>
         <script dangerouslySetInnerHTML={{ __html: themeScript }} />
-        <header className="site-header">
-          <div className="header-inner">
-            <a href="/" className="brand">Rankings de Natação</a>
-            <ThemeToggle />
-          </div>
-        </header>
-        <main className="container">{children}</main>
-        <footer className="site-footer">
-          Dados de swimrankings.net · Atualizado semanalmente
-        </footer>
+        <LangProvider>
+          <SiteHeader />
+          <main className="container">{children}</main>
+          <SiteFooter />
+        </LangProvider>
       </body>
     </html>
   );

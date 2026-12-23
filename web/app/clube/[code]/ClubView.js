@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { formatCity } from '../../../lib/cities';
 import ClubLogo from '../../ClubLogo';
+import { useLang } from '../../../lib/i18n';
 
 const COURSES = [
   { key: 'LCM', label: 'Piscina Longa (50m)' },
@@ -40,6 +41,7 @@ function recentCutoff() {
 const isRecent = (iso, cutoff) => !!iso && iso >= cutoff;
 
 function HofTable({ title, rows, highlight }) {
+  const { t } = useLang();
   return (
     <div className={`event${highlight ? ' hof-overall' : ''}`}>
       <div className="event-title">
@@ -52,10 +54,10 @@ function HofTable({ title, rows, highlight }) {
             <thead>
               <tr>
                 <th></th>
-                <th>Atleta</th>
-                <th className="c">Ano</th>
-                <th className="c">Pts</th>
-                <th className="c">Méd.</th>
+                <th>{t('athlete')}</th>
+                <th className="c">{t('year')}</th>
+                <th className="c">{t('pts')}</th>
+                <th className="c">{t('avg')}</th>
               </tr>
             </thead>
             <tbody>
@@ -72,7 +74,7 @@ function HofTable({ title, rows, highlight }) {
           </table>
         </div>
       ) : (
-        <p className="empty">Sem dados.</p>
+        <p className="empty">{t('noData')}</p>
       )}
     </div>
   );
@@ -80,6 +82,7 @@ function HofTable({ title, rows, highlight }) {
 
 // All filtering happens here in the browser — instant, no navigation or server reads.
 export default function ClubView({ code, clubName, rankings, hof }) {
+  const { t, sheetName } = useLang();
   const [view, setView] = useState('rankings');
   const [course, setCourse] = useState('LCM');
   const [gender, setGender] = useState('M');
@@ -136,7 +139,7 @@ export default function ClubView({ code, clubName, rankings, hof }) {
 
   return (
     <>
-      <a className="back" href="/">← Todos os clubes</a>
+      <a className="back" href="/">{t('backAll')}</a>
       <div className="club-header">
         <ClubLogo code={code} name={clubName} size={56} />
         <div>
@@ -147,45 +150,45 @@ export default function ClubView({ code, clubName, rankings, hof }) {
 
       <div className="filters">
         <div className="filter-group">
-          <span className="filter-label">Ver</span>
+          <span className="filter-label">{t('view')}</span>
           <div className="pills">
             <Pill active={view === 'rankings'} onPick={() => setView('rankings')} href={`/clube/${code}`}>
-              Rankings
+              {t('rankings')}
             </Pill>
             <Pill active={view === 'hof'} onPick={() => setView('hof')} href={`/clube/${code}?view=hof&gender=${gender}`}>
-              🏆 Hall of Fame
+              {t('hof')}
             </Pill>
           </div>
         </div>
         {view === 'rankings' && (
           <div className="filter-group">
-            <span className="filter-label">Piscina</span>
+            <span className="filter-label">{t('pool')}</span>
             <div className="pills">
               {COURSES.map((c) => (
                 <Pill key={c.key} active={c.key === course} onPick={() => setCourse(c.key)} href={`/clube/${code}?course=${c.key}&gender=${gender}&stroke=${stroke}`}>
-                  {c.label}
+                  {t(c.key)}
                 </Pill>
               ))}
             </div>
           </div>
         )}
         <div className="filter-group">
-          <span className="filter-label">Género</span>
+          <span className="filter-label">{t('gender')}</span>
           <div className="pills">
             {GENDERS.map((g) => (
               <Pill key={g.key} active={g.key === gender} onPick={() => setGender(g.key)} href={`/clube/${code}?gender=${g.key}`}>
-                {g.label}
+                {t(g.key)}
               </Pill>
             ))}
           </div>
         </div>
         {view === 'rankings' && (
           <div className="filter-group">
-            <span className="filter-label">Estilo</span>
+            <span className="filter-label">{t('style')}</span>
             <div className="pills">
               {STROKE_TABS.map((s) => (
                 <Pill key={s.key} active={s.key === stroke} onPick={() => setStroke(s.key)} href={`/clube/${code}?course=${course}&gender=${gender}&stroke=${s.key}`}>
-                  {s.label}
+                  {t(s.key)}
                 </Pill>
               ))}
             </div>
@@ -195,39 +198,37 @@ export default function ClubView({ code, clubName, rankings, hof }) {
 
       {view === 'hof' ? (
         !hofData ? (
-          <p className="empty">Sem dados para esta combinação.</p>
+          <p className="empty">{t('noDataCombo')}</p>
         ) : (
           <>
-            <p className="subtitle">
-              Pontuação combinada (piscina longa + curta): 10 pts pelo 1.º lugar do clube em cada prova, até 1 pt pelo 10.º.
-            </p>
-            <HofTable title="Geral — Todos os Estilos" rows={hofData.overall} highlight />
+            <p className="subtitle">{t('hofIntro')}</p>
+            <HofTable title={t('hofOverall')} rows={hofData.overall} highlight />
             {STROKES.map((s) => (
-              <HofTable key={s.key} title={s.label} rows={hofData.strokes?.[s.key]} />
+              <HofTable key={s.key} title={t(s.key)} rows={hofData.strokes?.[s.key]} />
             ))}
           </>
         )
       ) : events.length === 0 ? (
-        <p className="empty">Sem dados para esta combinação.</p>
+        <p className="empty">{t('noDataCombo')}</p>
       ) : (
         events.map((ev) => (
           <div className="event" key={ev.sheet}>
             <div className="event-title">
-              {ev.sheet}
-              {ev.type === 'relay' && <span className="badge">Estafeta</span>}
+              {sheetName(ev.sheet)}
+              {ev.type === 'relay' && <span className="badge">{t('relayBadge')}</span>}
             </div>
             <div className="table-scroll">
               <table>
                 <thead>
                   <tr>
                     <th></th>
-                    <th>{isRelay ? 'Equipa' : 'Nome'}</th>
-                    {!isRelay && <th className="c">Ano</th>}
-                    <th className="c time-col">Tempo</th>
-                    <th className="c">FINA</th>
-                    {showRudolph && <th className="c">Rudolph</th>}
-                    <th className="c">Data</th>
-                    <th className="c">Cidade</th>
+                    <th>{isRelay ? t('team') : t('name')}</th>
+                    {!isRelay && <th className="c">{t('year')}</th>}
+                    <th className="c time-col">{t('time')}</th>
+                    <th className="c">{t('fina')}</th>
+                    {showRudolph && <th className="c">{t('rudolph')}</th>}
+                    <th className="c">{t('date')}</th>
+                    <th className="c">{t('city')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -240,7 +241,7 @@ export default function ClubView({ code, clubName, rankings, hof }) {
                         <span className="time-wrap">
                           {s.time}
                           {isRecent(s.meetDate, cutoff) && (
-                            <span className="recent-tag" title="Tempo feito nos últimos 9 meses">NEW</span>
+                            <span className="recent-tag" title={t('newTitle')}>{t('newTag')}</span>
                           )}
                         </span>
                       </td>

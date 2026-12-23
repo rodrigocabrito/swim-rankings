@@ -1,6 +1,7 @@
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../lib/firebase';
 import ClubList from './ClubList';
+import { HomeHero, NoClubsData } from './SiteChrome';
 
 // Rebuild the page at most once an hour (data changes weekly).
 export const revalidate = 3600;
@@ -17,15 +18,10 @@ export default async function Home() {
 
   return (
     <>
-      <div className="home-hero">
-        <img src="/favicon-homepage.png" alt="Rankings de Natação" className="home-logo home-logo--light" />
-        <img src="/favicon-homepage-dark.png" alt="Rankings de Natação" className="home-logo home-logo--dark" />
-        <h1>Rankings de Natação</h1>
-        <p className="subtitle">Top 10 por prova · Piscina longa (50m) e curta (25m) · Masculino e Feminino.</p>
-      </div>
+      <HomeHero />
 
       {clubs.length === 0 ? (
-        <p className="empty">Ainda não há dados. Corre o scraper para carregar os clubes.</p>
+        <NoClubsData />
       ) : (
         <ClubList clubs={clubs} />
       )}

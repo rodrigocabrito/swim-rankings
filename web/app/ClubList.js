@@ -3,11 +3,13 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import ClubLogo from './ClubLogo';
+import { useLang } from '../lib/i18n';
 
 // Client-side searchable club grid. Receives the full list from the server
 // component and filters it live as you type (by name or code).
 export default function ClubList({ clubs }) {
   const [q, setQ] = useState('');
+  const { t } = useLang();
   const query = q.trim().toLowerCase();
   const filtered = query
     ? clubs.filter(
@@ -20,15 +22,15 @@ export default function ClubList({ clubs }) {
       <input
         className="search"
         type="search"
-        placeholder="Procurar clube por nome ou sigla…"
+        placeholder={t('searchPlaceholder')}
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        aria-label="Procurar clube"
+        aria-label={t('searchAria')}
         autoComplete="off"
       />
 
       {filtered.length === 0 ? (
-        <p className="empty">Nenhum clube encontrado para “{q}”.</p>
+        <p className="empty">{t('noClubFound', q)}</p>
       ) : (
         <div className="club-grid">
           {filtered.map((c) => (
