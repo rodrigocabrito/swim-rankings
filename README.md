@@ -50,7 +50,7 @@ The weekly cycle:
 
 1. **Windows Task Scheduler** launches `refresh.bat` weekly (with catch‑up if the laptop was off).
 2. A debug Chrome opens; the user solves the Cloudflare checkbox **once**.
-3. `scrape-cdp.js` attaches to that Chrome and downloads all clubs' Excel files (throttled, with resume + back‑off). A full ~404‑file run completes fine. *(`rotate-downloads.js` can refresh only a batch of the stalest clubs if you ever want lighter runs, but it isn't needed.)*
+3. `scrape-cdp.js` attaches to that Chrome and downloads all clubs' Excel files (throttled, with resume + back‑off). For each club × gender × course it also loads the **relay view** (`stroke=6`) and saves `downloads/POR-<club>_<course>_<gender>.relays.json` with the 4 athletes and the split times of every relay (the Excel has neither). Use `--no-relays` to skip that. A full ~404‑file run completes fine. *(`rotate-downloads.js` can refresh only a batch of the stalest clubs if you ever want lighter runs, but it isn't needed.)*
 4. `parse.js` turns all the Excel files into JSON (top‑10 per event + Hall of Fame).
 5. `upload.js` writes everything to **Firestore**.
 6. The **website reads from Firestore** and is always online — independent of the laptop.

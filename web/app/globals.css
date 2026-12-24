@@ -399,6 +399,33 @@ td.time { font-variant-numeric: tabular-nums; font-weight: 650; color: var(--tex
 /* Center a column's header and cells together so they line up under the label. */
 th.c, td.c { text-align: center; }
 td.c { font-variant-numeric: tabular-nums; }
+/* Relay rows: athletes' names, click to expand per-leg times and 50m splits. */
+.relay-toggle {
+  display: block; width: 100%;
+  background: none; border: 0; padding: 0; margin: 0;
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.relay-toggle:hover .relay-names,
+.relay-toggle[aria-expanded='true'] .relay-names { color: var(--accent-strong); }
+tr.relay-open > td { border-bottom-color: transparent; }
+tr.relay-detail { border-top: none; }
+tr.relay-detail:hover { background: transparent; }
+tr.relay-detail td { padding-top: 0; padding-bottom: 14px; }
+.legs {
+  /* shrink-to-fit: one grid so the columns align across the 4 legs */
+  display: inline-grid; grid-template-columns: auto auto auto auto;
+  padding: 4px 14px; border-radius: 10px;
+  background: var(--th-bg); border: 1px solid var(--border);
+  font-size: 0.88rem; font-variant-numeric: tabular-nums;
+}
+.leg { display: contents; }
+.leg > span { padding: 5px 18px 5px 0; align-self: baseline; }
+.leg > span:last-child { padding-right: 0; }
+.leg + .leg > span { border-top: 1px solid var(--border); }
+.leg-n { color: var(--muted); font-size: 0.75rem; font-weight: 700; }
+.leg-name { white-space: nowrap; }
+.leg-time { font-weight: 650; text-align: right; }
+.leg-laps { display: flex; gap: 14px; color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 td.cell-meta { color: var(--muted); font-size: 0.82rem; white-space: nowrap; }
 
 .table-scroll { overflow-x: auto; }

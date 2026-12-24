@@ -67,6 +67,7 @@ const DICT = {
     hofOverall: 'Geral — Todos os Estilos',
     newTag: 'NEW',
     newTitle: 'Tempo feito nos últimos 9 meses',
+    showLegs: 'Ver atletas e parciais',
   },
   en: {
     brand: 'Swimming Rankings',
@@ -128,6 +129,7 @@ const DICT = {
     hofOverall: 'Overall — All Strokes',
     newTag: 'NEW',
     newTitle: 'Time set in the last 9 months',
+    showLegs: 'Show athletes and splits',
   },
 };
 

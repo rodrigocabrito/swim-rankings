@@ -37,6 +37,7 @@ rem (rotate-downloads.js is still available for a lighter partial run if ever ne
 echo.
 echo Clearing previous downloads for a full refresh...
 if exist "%~dp0downloads\*.xlsx" del /q "%~dp0downloads\*.xlsx"
+if exist "%~dp0downloads\*.relays.json" del /q "%~dp0downloads\*.relays.json"
 
 echo.
 echo [1/3] Downloading from swimrankings...

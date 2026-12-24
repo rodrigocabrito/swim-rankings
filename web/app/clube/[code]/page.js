@@ -34,6 +34,7 @@ function slimEvents(events) {
       rudolphPoints: s.rudolphPoints,
       meetDate: s.meetDate,
       meetCity: s.meetCity,
+      athletes: s.athletes, // relays only: [{ name, leg, laps }]
     })),
   }));
 }

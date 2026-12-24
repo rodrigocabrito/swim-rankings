@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { formatCity } from '../../../lib/cities';
 import ClubLogo from '../../ClubLogo';
 import { useLang } from '../../../lib/i18n';
@@ -87,6 +87,8 @@ export default function ClubView({ code, clubName, rankings, hof }) {
   const [course, setCourse] = useState('LCM');
   const [gender, setGender] = useState('M');
   const [stroke, setStroke] = useState('Liv');
+  const [openRows, setOpenRows] = useState({}); // relay rows expanded to show legs
+  const toggleRow = (k) => setOpenRows((o) => ({ ...o, [k]: !o[k] }));
 
   // Read deep-link filters from the URL once (so shared links still work).
   useEffect(() => {
@@ -232,10 +234,29 @@ export default function ClubView({ code, clubName, rankings, hof }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {ev.swimmers.map((s, i) => (
-                    <tr key={i}>
+                  {ev.swimmers.map((s, i) => {
+                    const rowKey = `${ev.sheet}#${i}`;
+                    const hasLegs = isRelay && s.athletes?.length > 0;
+                    const open = hasLegs && !!openRows[rowKey];
+                    return (
+                    <Fragment key={i}>
+                    <tr className={open ? 'relay-open' : undefined}>
                       <td className={`rank${medalCls(s.rank ?? i + 1)}`}>{s.rank ?? i + 1}</td>
-                      <td>{s.name}</td>
+                      <td>
+                        {hasLegs ? (
+                          <button
+                            type="button"
+                            className="relay-toggle"
+                            onClick={() => toggleRow(rowKey)}
+                            aria-expanded={open}
+                            title={t('showLegs')}
+                          >
+                            <span className="relay-names">{s.athletes.map((a) => a.name).join(' · ')}</span>
+                          </button>
+                        ) : (
+                          s.name
+                        )}
+                      </td>
                       {!isRelay && <td className="c">{s.birthYear ?? ''}</td>}
                       <td className="time time-col c">
                         <span className="time-wrap">
@@ -250,7 +271,30 @@ export default function ClubView({ code, clubName, rankings, hof }) {
                       <td className="cell-meta c">{fmtDate(s.meetDate)}</td>
                       <td className="cell-meta c">{formatCity(s.meetCity)}</td>
                     </tr>
-                  ))}
+                    {open && (
+                      <tr className="relay-detail">
+                        <td></td>
+                        <td colSpan={showRudolph ? 6 : 5}>
+                          <div className="legs">
+                            {s.athletes.map((a, j) => (
+                              <div className="leg" key={j}>
+                                <span className="leg-n">{j + 1}</span>
+                                <span className="leg-name">{a.name}</span>
+                                <span className="leg-time">{a.leg ?? ''}</span>
+                                <span className="leg-laps">
+                                  {(a.laps || []).map((l, k) => (
+                                    <span key={k}>{l}</span>
+                                  ))}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

@@ -23,6 +23,8 @@ const GENDERS = [
 ];
 const COURSES = ['LCM', 'SCM'];
 
+const SKIP_RELAYS = process.argv.includes('--no-relays'); // Excel only (skip athlete/split scraping)
+
 const argLimit = (() => {
   const i = process.argv.indexOf('--limit');
   return i > -1 ? parseInt(process.argv[i + 1], 10) : Infinity;
@@ -42,6 +44,57 @@ function urlFor(clubId, genderV, course) {
     `&clubId=${clubId}&gender=${genderV}&course=${course}` +
     '&agegroup=0&stroke=0&season=-1'
   );
+}
+
+// Relay view (stroke=6): ONE page per club x gender x course with the top-10 of
+// every relay event, including the 4 athletes of each team and the split times
+// (the latter live in the hover tooltip of the time). The Excel export has none of this.
+function relaysUrlFor(clubId, genderV, course) {
+  return (
+    'https://www.swimrankings.net/index.php?page=rankingDetail' +
+    `&clubId=${clubId}&gender=${genderV}&course=${course}` +
+    '&agegroup=0&stroke=6&season=-1'
+  );
+}
+
+// Runs in the page. Returns { found, events: [{ title, rows: [...] }] }.
+function extractRelaysInPage() {
+  const clean = (t) => (t || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  const table = document.querySelector('table.rankingList');
+  if (!table) return { found: false, events: [] };
+  const events = [];
+  let cur = null;
+  for (const tr of table.querySelectorAll('tr')) {
+    if (tr.querySelector('tr')) continue;
+    const athletes = [...tr.querySelectorAll('a[href*="athleteDetail"]')];
+    if (!athletes.length) {
+      const m = clean(tr.innerText).match(/^(\d+\s*x\s*\d+m\s+\S+)/i);
+      if (m) {
+        cur = { title: m[1], rows: [] };
+        events.push(cur);
+      }
+      continue;
+    }
+    if (!cur) continue;
+    const timeA = tr.querySelector('a.time');
+    const tip = (timeA?.getAttribute('onmouseover') || '')
+      .replace(/\\'/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>');
+    const splits = [...tip.matchAll(/split0'>([^<]*)<\/td><td class='split1'>([^<]*)<\/td><td class='split2'>([^<]*)/g)]
+      .map((x) => ({ dist: x[1], cum: x[2], lap: x[3] }));
+    const cells = [...tr.querySelectorAll('td')].map((td) => clean(td.innerText));
+    cur.rows.push({
+      athletes: athletes.map((a) => ({
+        name: clean(a.textContent),
+        id: Number((a.href.match(/athleteId=(\d+)/) || [])[1]) || null,
+      })),
+      time: clean(timeA?.textContent),
+      resultId: Number(((timeA?.href || '').match(/[?&]id=(\d+)/) || [])[1]) || null,
+      date: cells[cells.length - 2] || null,
+      city: cells[cells.length - 1] || null,
+      splits,
+    });
+  }
+  return { found: true, events };
 }
 
 function looksLikeExcel(s) {
@@ -146,46 +199,90 @@ async function main() {
         const label = `${club.code}_${course}_${g.code}`;
         const saveAs = path.join(DL_DIR, `POR-${label}.xlsx`);
 
-        // Resume: skip files already downloaded so a re-run only fetches what's
+        const relaysAs = path.join(DL_DIR, `POR-${label}.relays.json`);
+        const haveXlsx = fs.existsSync(saveAs) && fs.statSync(saveAs).size >= 3000;
+        const haveRelays = SKIP_RELAYS || fs.existsSync(relaysAs);
+
+        // Resume: skip what's already downloaded so a re-run only fetches what's
         // missing. (For a fresh weekly pull, clear the downloads/ folder first.)
-        if (fs.existsSync(saveAs) && fs.statSync(saveAs).size >= 3000) {
+        if (haveXlsx && haveRelays) {
           skipped++;
           results.push({ label, status: 'SKIP', bytes: fs.statSync(saveAs).size });
           continue;
         }
 
         log(`▶ ${label}  (clubId=${club.id})`);
-        let status = 'ERROR', bytes = 0;
-        for (let attempt = 1; attempt <= 3; attempt++) {
-          try {
-            const resp = await page.goto(urlFor(club.id, g.v, course), { waitUntil: 'domcontentloaded', timeout: 60000 });
-            const httpStatus = resp ? resp.status() : 0;
-            if (await isServerError(page, httpStatus)) {
-              serverStreak++;
-              const backoff = Math.min(30000 * serverStreak, 180000);
-              log(`  🛑 server error (HTTP ${httpStatus || '?'}) — backing off ${Math.round(backoff / 1000)}s (attempt ${attempt})`);
-              status = 'SERVER_ERROR';
-              await sleep(backoff);
-              continue;
+        let status = haveXlsx ? 'OK' : 'ERROR', bytes = haveXlsx ? fs.statSync(saveAs).size : 0;
+        let didWork = false;
+
+        // 1) Excel export (the main data)
+        if (!haveXlsx) {
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              const resp = await page.goto(urlFor(club.id, g.v, course), { waitUntil: 'domcontentloaded', timeout: 60000 });
+              const httpStatus = resp ? resp.status() : 0;
+              if (await isServerError(page, httpStatus)) {
+                serverStreak++;
+                const backoff = Math.min(30000 * serverStreak, 180000);
+                log(`  🛑 server error (HTTP ${httpStatus || '?'}) — backing off ${Math.round(backoff / 1000)}s (attempt ${attempt})`);
+                status = 'SERVER_ERROR';
+                await sleep(backoff);
+                continue;
+              }
+              if (!(await ensureRealPage(page, label))) {
+                if (await isServerError(page, httpStatus)) { status = 'SERVER_ERROR'; serverStreak++; await sleep(30000); continue; }
+                status = 'BLOCKED';
+                await sleep(10000);
+                continue;
+              }
+              bytes = await findAndDownload(page, saveAs);
+              if (bytes > 0) { status = 'OK'; serverStreak = 0; break; }
+              status = 'NO_DOWNLOAD';
+              await sleep(8000);
+            } catch (e) {
+              log(`  💥 ${label}: ${e.message.split('\n')[0]}`);
+              status = 'ERROR';
+              await sleep(8000);
             }
-            if (!(await ensureRealPage(page, label))) {
-              if (await isServerError(page, httpStatus)) { status = 'SERVER_ERROR'; serverStreak++; await sleep(30000); continue; }
-              status = 'BLOCKED';
-              await sleep(10000);
-              continue;
-            }
-            bytes = await findAndDownload(page, saveAs);
-            if (bytes > 0) { status = 'OK'; serverStreak = 0; break; }
-            status = 'NO_DOWNLOAD';
-            await sleep(8000);
-          } catch (e) {
-            log(`  💥 ${label}: ${e.message.split('\n')[0]}`);
-            status = 'ERROR';
-            await sleep(8000);
           }
+          if (status === 'OK') { log(`  ✅ downloaded ${label} (${bytes} bytes)`); didWork = true; }
+          else log(`  ⚠️  ${label}: ${status} after retries`);
         }
-        if (status === 'OK') { log(`  ✅ downloaded ${label} (${bytes} bytes)`); ok++; }
-        else log(`  ⚠️  ${label}: ${status} after retries`);
+
+        // 2) Relay view (athletes + splits). Only if the Excel is in place.
+        if (status === 'OK' && !haveRelays && serverStreak < 5) {
+          if (!haveXlsx) await sleep(THROTTLE + Math.floor(Math.random() * 1500));
+          let rStatus = 'ERROR';
+          for (let attempt = 1; attempt <= 3; attempt++) {
+            try {
+              const resp = await page.goto(relaysUrlFor(club.id, g.v, course), { waitUntil: 'domcontentloaded', timeout: 60000 });
+              const httpStatus = resp ? resp.status() : 0;
+              if (await isServerError(page, httpStatus)) {
+                serverStreak++;
+                const backoff = Math.min(30000 * serverStreak, 180000);
+                log(`  🛑 relays: server error (HTTP ${httpStatus || '?'}) — backing off ${Math.round(backoff / 1000)}s`);
+                rStatus = 'SERVER_ERROR';
+                await sleep(backoff);
+                continue;
+              }
+              if (!(await ensureRealPage(page, label))) { rStatus = 'BLOCKED'; await sleep(10000); continue; }
+              const data = await page.evaluate(extractRelaysInPage);
+              if (!data.found) { rStatus = 'NO_TABLE'; await sleep(8000); continue; }
+              fs.writeFileSync(relaysAs, JSON.stringify({ label, fetchedAt: new Date().toISOString(), events: data.events }));
+              serverStreak = 0;
+              rStatus = 'OK';
+              break;
+            } catch (e) {
+              log(`  💥 ${label} relays: ${e.message.split('\n')[0]}`);
+              rStatus = 'ERROR';
+              await sleep(8000);
+            }
+          }
+          if (rStatus === 'OK') { log(`  🏊 relays saved ${label}`); didWork = true; }
+          else log(`  ⚠️  ${label} relays: ${rStatus} after retries (will be retried on the next run)`);
+        }
+
+        if (didWork) ok++;
         results.push({ label, status, bytes });
 
         // If the server keeps failing, stop rather than risk a ban — re-run later

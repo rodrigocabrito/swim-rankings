@@ -5,6 +5,10 @@
  * Output: parsed/<CODE>_<COURSE>_<GENDER>.json         (top 10 per event)
  *         parsed/index.json                            (summary for site nav / Firestore)
  *
+ * Relay athletes + splits (not in the Excel) come from the optional
+ *   downloads/POR-<CODE>_<COURSE>_<GENDER>.relays.json   (scraped from the relay view)
+ * and are merged into the relay events (see mergeRelays).
+ *
  * Each input sheet = one event. Rows are pre-sorted by PLACE, so "top 10" = first 10.
  * No browser / network here — pure transformation, runs on the files already on disk.
  */
@@ -92,6 +96,7 @@ function parseSheet(ws, sheetName) {
   const dataRows = rows.slice(2).filter((r) => r && r.some((c) => c != null));
   const top = dataRows.slice(0, TOP_N);
   if (top.length === 0) return null;
+  const allNames = dataRows.map((r) => get(r, 'FULLNAME')).filter(Boolean); // whole sheet, not just top 10
 
   const type = classifyEvent(sheetName);
   const first = top[0];
@@ -117,7 +122,91 @@ function parseSheet(ws, sheetName) {
     strokeName: STROKE_NAMES[get(first, 'STROKE')] || get(first, 'STROKE') || null,
     type,
     swimmers,
+    _names: allNames, // internal; stripped before writing
   };
+}
+
+// ---- Relay athletes + splits ------------------------------------------------
+// "1:15.71" / "24.32" <-> hundredths of a second
+function toCs(t) {
+  const m = String(t || '').trim().match(/^(?:(\d+):)?(\d+)\.(\d\d)/);
+  return m ? (Number(m[1] || 0) * 60 + Number(m[2])) * 100 + Number(m[3]) : null;
+}
+function fromCs(cs) {
+  const m = Math.floor(cs / 6000);
+  const r = cs - m * 6000;
+  const sec = String(Math.floor(r / 100)).padStart(m ? 2 : 1, '0');
+  const c = String(r % 100).padStart(2, '0');
+  return m ? `${m}:${sec}.${c}` : `${sec}.${c}`;
+}
+// "4 x 50m Livres" -> "4x50mliv" (same key as the Excel sheet "4 x 50m Liv")
+const relayKey = (t) => String(t).toLowerCase().replace(/\s+/g, '').replace(/^(\d+x\d+m)(\w{3})\w*$/, '$1$2');
+
+// Relay athletes come abbreviated ("Padrela J."). Resolve them to the full name
+// ("PADRELA, Joao Esteves") using the names in the same club+gender's individual
+// rankings: same surname + first initial. Ambiguous or unknown -> keep the short name.
+const fold = (x) =>
+  String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+function fullNameKey(full) {
+  const i = full.indexOf(',');
+  if (i < 0) return null;
+  const sur = fold(full.slice(0, i));
+  const giv = fold(full.slice(i + 1));
+  return sur && giv ? `${sur} ${giv[0]}` : null;
+}
+function shortNameKey(short) {
+  const tok = fold(short).replace(/\./g, ' ').split(' ').filter(Boolean);
+  return tok.length >= 2 ? `${tok.slice(0, -1).join(' ')} ${tok[tok.length - 1][0]}` : null;
+}
+
+// One scraped relay row -> athletes with their leg time and 50m laps.
+function buildRelayAthletes(row, resolveName) {
+  const nAth = row.athletes.length;
+  const sp = row.splits || [];
+  const k = nAth && sp.length && sp.length % nAth === 0 ? sp.length / nAth : 0;
+  return row.athletes.map((a, i) => {
+    const out = { name: resolveName(a.name), id: a.id };
+    if (k) {
+      const end = toCs(sp[(i + 1) * k - 1].cum);
+      const start = i ? toCs(sp[i * k - 1].cum) : 0;
+      if (end != null && start != null) out.leg = fromCs(end - start);
+      if (k > 1) out.laps = sp.slice(i * k, (i + 1) * k).map((x) => x.lap);
+    }
+    return out;
+  });
+}
+
+// Attach athletes/legs to the Excel's relay rows. Rows are matched by time
+// (same order in both sources); anything that doesn't match is left as-is.
+function mergeRelays(events, relaysFile, pool) {
+  let matched = 0, total = 0, resolved = 0, names = 0;
+  const resolveName = (short) => {
+    names++;
+    const set = pool && pool.get(shortNameKey(short));
+    if (set && set.size === 1) {
+      resolved++;
+      return [...set][0];
+    }
+    return short;
+  };
+  const byKey = new Map((relaysFile.events || []).map((e) => [relayKey(e.title), e]));
+  for (const ev of events) {
+    if (ev.type !== 'relay') continue;
+    const src = byKey.get(relayKey(ev.sheet));
+    total += ev.swimmers.length;
+    if (!src) continue;
+    const used = new Set();
+    ev.swimmers.forEach((sw, i) => {
+      const t = toCs(sw.time);
+      const ok = (j) => !used.has(j) && src.rows[j] && toCs(src.rows[j].time) === t;
+      const j = ok(i) ? i : src.rows.findIndex((_, x) => ok(x));
+      if (t == null || j < 0) return;
+      used.add(j);
+      sw.athletes = buildRelayAthletes(src.rows[j], resolveName);
+      matched++;
+    });
+  }
+  return { matched, total, resolved, names };
 }
 
 // Reports cities never seen before, so new FOREIGN cities can be tagged in
@@ -242,6 +331,8 @@ function main() {
   let totalEvents = 0;
   const allCities = new Set();
   const hof = {}; // `${code}_${gender}` -> { club, gender, byStroke }
+  const pools = {}; // `${code}_${gender}` -> Map(shortKey -> Set(fullName)), for relay athlete names
+  const pending = []; // files written after the loop (relay merge needs the pools of both courses)
 
   for (const fn of files) {
     const meta = parseFileName(fn);
@@ -258,6 +349,14 @@ function main() {
       const parsed = parseSheet(wb.Sheets[sheetName], sheetName);
       if (!parsed) continue;
       for (const s of parsed.swimmers) if (s.meetCity) allCities.add(s.meetCity);
+      if (parsed.type !== 'relay') {
+        const pool = (pools[`${meta.code}_${meta.gender}`] ||= new Map());
+        for (const nm of parsed._names) {
+          const k = fullNameKey(nm);
+          if (k) (pool.get(k) || pool.set(k, new Set()).get(k)).add(nm);
+        }
+      }
+      delete parsed._names;
       events.push(parsed);
     }
 
@@ -279,7 +378,7 @@ function main() {
       events,
     };
     const outName = `${meta.code}_${meta.course}_${meta.gender}.json`;
-    fs.writeFileSync(path.join(OUT_DIR, outName), JSON.stringify(out, null, 2));
+    pending.push({ fn, outName, out, hkey: `${meta.code}_${meta.gender}` });
     totalEvents += events.length;
 
     // Accumulate Hall of Fame place-points (individual events, combining LCM+SCM).
@@ -293,8 +392,28 @@ function main() {
     index.clubs[ck] = index.clubs[ck] || { code: meta.code, name: clubName, files: [] };
     index.clubs[ck].name = clubName;
     index.clubs[ck].files.push({ course: meta.course, gender: meta.gender, events: events.length, file: outName });
+  }
 
-    log(`  ${outName.padEnd(22)} ${events.length} events, top-${TOP_N} each`);
+  // Merge relay athletes + splits (optional; scraped separately), then write the files.
+  let relayRows = 0, relayMatched = 0, namesAll = 0, namesFull = 0;
+  for (const { fn, outName, out, hkey } of pending) {
+    let relayNote = '';
+    const relaysPath = path.join(DL_DIR, fn.replace(/\.xlsx$/i, '.relays.json'));
+    if (fs.existsSync(relaysPath)) {
+      try {
+        const r = mergeRelays(out.events, JSON.parse(fs.readFileSync(relaysPath, 'utf8')), pools[hkey]);
+        relayRows += r.total; relayMatched += r.matched; namesAll += r.names; namesFull += r.resolved;
+        relayNote = ` · relay athletes ${r.matched}/${r.total}`;
+        if (r.matched < r.total) log(`  ⚠️  ${fn}: only ${r.matched}/${r.total} relay rows matched`);
+      } catch (e) {
+        log(`  ⚠️  ${fn}: could not read relays file (${e.message})`);
+      }
+    }
+    fs.writeFileSync(path.join(OUT_DIR, outName), JSON.stringify(out, null, 2));
+    log(`  ${outName.padEnd(22)} ${out.events.length} events, top-${TOP_N} each${relayNote}`);
+  }
+  if (relayRows) {
+    log(`\nRelays: ${relayMatched}/${relayRows} rows matched; ${namesFull}/${namesAll} athlete names resolved to full names (rest stay abbreviated).`);
   }
 
   fs.writeFileSync(path.join(OUT_DIR, 'index.json'), JSON.stringify(index, null, 2));
