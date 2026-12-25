@@ -18,6 +18,13 @@ const fs = require('fs');
 const path = require('path');
 
 const DL_DIR = path.join(__dirname, 'downloads');
+// athleteId -> full name, filled by `node scrape-cdp.js --athletes` for relay swimmers
+// that can't be resolved from the individual rankings. Permanent (never wiped).
+const ATHLETES_FILE = path.join(__dirname, 'athletes.json');
+const UNRESOLVED_FILE = path.join(__dirname, 'artifacts', 'unresolved-athletes.json');
+let athleteCache = {};
+try { athleteCache = JSON.parse(fs.readFileSync(ATHLETES_FILE, 'utf8')); } catch {}
+const unresolved = new Map(); // athleteId -> abbreviated name still shown on the site
 const OUT_DIR = path.join(__dirname, 'parsed');
 const HOF_DIR = path.join(OUT_DIR, 'hof');
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -115,6 +122,18 @@ function parseSheet(ws, sheetName) {
     meetName: get(r, 'MEETNAME') || null,
   }));
 
+  // swimrankings numbers tied times 4, 5 (by order in the file). Equal times share a
+  // place instead: 1, 2, 3, 4, 4, 6 (standard competition ranking).
+  swimmers.forEach((sw, i) => {
+    const prev = swimmers[i - 1];
+    const same =
+      prev &&
+      (sw.timeSeconds != null && prev.timeSeconds != null
+        ? Math.round(sw.timeSeconds * 100) === Math.round(prev.timeSeconds * 100)
+        : sw.time != null && sw.time === prev.time);
+    sw.rank = same ? prev.rank : (sw.rank ?? i + 1);
+  });
+
   return {
     sheet: sheetName,
     distance: get(first, 'DISTANCE') != null ? String(get(first, 'DISTANCE')) : null,
@@ -165,7 +184,7 @@ function buildRelayAthletes(row, resolveName) {
   const sp = row.splits || [];
   const k = nAth && sp.length && sp.length % nAth === 0 ? sp.length / nAth : 0;
   return row.athletes.map((a, i) => {
-    const out = { name: resolveName(a.name), id: a.id };
+    const out = { name: resolveName(a.name, a.id), id: a.id };
     if (k) {
       const end = toCs(sp[(i + 1) * k - 1].cum);
       const start = i ? toCs(sp[i * k - 1].cum) : 0;
@@ -180,13 +199,19 @@ function buildRelayAthletes(row, resolveName) {
 // (same order in both sources); anything that doesn't match is left as-is.
 function mergeRelays(events, relaysFile, pool) {
   let matched = 0, total = 0, resolved = 0, names = 0;
-  const resolveName = (short) => {
+  const resolveName = (short, id) => {
     names++;
+    // 1) the athlete's own page (cache from --athletes), exact; 2) same club's individual rankings.
+    if (id && athleteCache[id]) {
+      resolved++;
+      return athleteCache[id];
+    }
     const set = pool && pool.get(shortNameKey(short));
     if (set && set.size === 1) {
       resolved++;
       return [...set][0];
     }
+    if (id) unresolved.set(String(id), short);
     return short;
   };
   const byKey = new Map((relaysFile.events || []).map((e) => [relayKey(e.title), e]));
@@ -415,6 +440,10 @@ function main() {
   if (relayRows) {
     log(`\nRelays: ${relayMatched}/${relayRows} rows matched; ${namesFull}/${namesAll} athlete names resolved to full names (rest stay abbreviated).`);
   }
+
+  fs.mkdirSync(path.dirname(UNRESOLVED_FILE), { recursive: true });
+  fs.writeFileSync(UNRESOLVED_FILE, JSON.stringify([...unresolved].map(([id, name]) => ({ id, name })), null, 2));
+  if (unresolved.size) log(`  ${unresolved.size} relay athletes still abbreviated — run: node scrape-cdp.js --athletes  (then parse again)`);
 
   fs.writeFileSync(path.join(OUT_DIR, 'index.json'), JSON.stringify(index, null, 2));
   log(`\nParsed ${files.length} files, ${Object.keys(index.clubs).length} clubs, ${totalEvents} events total.`);

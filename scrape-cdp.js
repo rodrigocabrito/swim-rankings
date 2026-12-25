@@ -24,6 +24,9 @@ const GENDERS = [
 const COURSES = ['LCM', 'SCM'];
 
 const SKIP_RELAYS = process.argv.includes('--no-relays'); // Excel only (skip athlete/split scraping)
+const ATHLETES_MODE = process.argv.includes('--athletes'); // only fetch full names of relay swimmers (see parse.js)
+const ATHLETES_FILE = path.join(__dirname, 'athletes.json');
+const UNRESOLVED_FILE = path.join(__dirname, 'artifacts', 'unresolved-athletes.json');
 
 const argLimit = (() => {
   const i = process.argv.indexOf('--limit');
@@ -124,6 +127,29 @@ async function ensureRealPage(page, label) {
   return false;
 }
 
+// swimrankings.net's own view limit ("No access available ... reached the limit for
+// viewing different pages"). Not Cloudflare and not a server error: retrying only
+// makes it worse, so the run stops at once (finished files are kept; re-run later).
+let resultsRef = null;
+async function abortIfBlocked(page) {
+  const blocked = await page
+    .evaluate(() => {
+      const t = (document.body?.innerText || '').toLowerCase();
+      return t.includes('no access available') || t.includes('reached the limit for viewing');
+    })
+    .catch(() => false);
+  if (!blocked) return;
+  log('');
+  log('🚫 swimrankings.net says "No access available — reached the limit for viewing different pages".');
+  log('   STOPPING NOW so we do not make it worse. Nothing downloaded so far is lost.');
+  log('   Wait a few hours (or until tomorrow), then run recover.bat to resume.');
+  log('   Tip: set a slower pace, e.g.  set THROTTLE_MS=8000  before running.');
+  if (resultsRef) {
+    try { fs.writeFileSync(path.join(ART_DIR, 'results.json'), JSON.stringify(resultsRef, null, 2)); } catch {}
+  }
+  process.exit(2);
+}
+
 // Detect an actual server-error page. We rely on the HTTP status code (passed in)
 // as the primary signal; the text check only looks for distinctive error PHRASES —
 // never bare "502"/"503"/"504", which legitimately appear in swim times, points,
@@ -180,6 +206,56 @@ async function findAndDownload(page, saveAs) {
   return 0;
 }
 
+// Reads the athlete's full name from their own page. Returns null if not found.
+function extractAthleteInPage() {
+  const clean = (x) => (x || '').replace(/\s+/g, ' ').trim();
+  // Page title is "Swimrankings - SURNAME, Given names"; #name has the same plus "(1995 )".
+  const fromTitle = clean(document.title).replace(/^swimrankings\s*-\s*/i, '');
+  const fromEl = clean(document.querySelector('#name')?.textContent).replace(/\s*\(\s*\d{4}\s*\)\s*$/, '');
+  const name = fromEl || fromTitle;
+  return { name: name.includes(',') ? name : '', title: clean(document.title) };
+}
+
+// Fetch each still-abbreviated relay swimmer's page once and cache id -> name in
+// athletes.json (permanent, resumable: saved after every athlete).
+async function fetchAthletes(page, THROTTLE) {
+  let todo = [];
+  try { todo = JSON.parse(fs.readFileSync(UNRESOLVED_FILE, 'utf8')); } catch {}
+  let cache = {};
+  try { cache = JSON.parse(fs.readFileSync(ATHLETES_FILE, 'utf8')); } catch {}
+  todo = todo.filter((a) => !cache[a.id]);
+  if (!todo.length) { log('Nothing to fetch — no unresolved relay athletes (run parse.js first).'); return; }
+  const max = Math.min(todo.length, argLimit);
+  log(`Fetching ${max} of ${todo.length} athlete pages...`);
+  let got = 0, serverStreak = 0;
+  for (const a of todo.slice(0, max)) {
+    try {
+      const resp = await page.goto(`https://www.swimrankings.net/index.php?page=athleteDetail&athleteId=${a.id}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+      const httpStatus = resp ? resp.status() : 0;
+      await abortIfBlocked(page);
+      if (!(await ensureRealPage(page, `athlete ${a.id}`))) { log(`  ⚠️  ${a.id}: Cloudflare page never cleared`); continue; }
+      if (await isServerError(page, httpStatus)) {
+        serverStreak++;
+        log(`  🛑 ${a.id}: server error (HTTP ${httpStatus || '?'})`);
+        if (serverStreak >= 5) { log('🛑 Repeated server errors — stopping. Re-run later; saved names are kept.'); break; }
+        await sleep(30000);
+        continue;
+      }
+      serverStreak = 0;
+      const r = await page.evaluate(extractAthleteInPage);
+      if (!r.name) { log(`  ⚠️  ${a.id} (${a.name}): no name found on the page`); continue; }
+      cache[a.id] = r.name;
+      fs.writeFileSync(ATHLETES_FILE, JSON.stringify(cache, null, 2) + '\n');
+      got++;
+      log(`  ✅ ${a.id}: ${a.name} -> ${r.name}`);
+    } catch (e) {
+      log(`  💥 ${a.id}: ${e.message.split('\n')[0]}`);
+    }
+    await sleep(THROTTLE + Math.floor(Math.random() * 1500));
+  }
+  log(`Saved ${got} athlete names to athletes.json. Now run: node parse.js`);
+}
+
 async function main() {
   log('Connecting to your Chrome on http://localhost:9222 ...');
   const browser = await chromium.connectOverCDP('http://localhost:9222');
@@ -190,8 +266,14 @@ async function main() {
   log('Connected. Using existing Chrome session (should already be past Cloudflare).');
 
   const results = [];
+  resultsRef = results;
   let ok = 0, skipped = 0, serverStreak = 0;
   const THROTTLE = Number(process.env.THROTTLE_MS || 4500); // gentler default pacing
+  if (ATHLETES_MODE) {
+    await fetchAthletes(page, THROTTLE);
+    await browser.close();
+    return;
+  }
   outer: for (const club of CLUBS) {
     for (const g of GENDERS) {
       for (const course of COURSES) {
@@ -221,6 +303,7 @@ async function main() {
             try {
               const resp = await page.goto(urlFor(club.id, g.v, course), { waitUntil: 'domcontentloaded', timeout: 60000 });
               const httpStatus = resp ? resp.status() : 0;
+              await abortIfBlocked(page);
               if (await isServerError(page, httpStatus)) {
                 serverStreak++;
                 const backoff = Math.min(30000 * serverStreak, 180000);
@@ -257,6 +340,7 @@ async function main() {
             try {
               const resp = await page.goto(relaysUrlFor(club.id, g.v, course), { waitUntil: 'domcontentloaded', timeout: 60000 });
               const httpStatus = resp ? resp.status() : 0;
+              await abortIfBlocked(page);
               if (await isServerError(page, httpStatus)) {
                 serverStreak++;
                 const backoff = Math.min(30000 * serverStreak, 180000);

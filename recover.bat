@@ -38,17 +38,27 @@ rem NOTE: no clearing here - scrape-cdp.js resumes and skips files already
 rem downloaded, so only the missing/failed ones are fetched.
 
 echo.
-echo [1/3] Downloading only the missing files...
+echo [1/5] Downloading only the missing files...
 call node scrape-cdp.js
 if errorlevel 1 goto :failed
 
 echo.
-echo [2/3] Parsing files...
+echo [2/5] Parsing files...
 call node parse.js
 if errorlevel 1 goto :failed
 
 echo.
-echo [3/3] Uploading to Firestore...
+echo [3/5] Looking up full names of relay swimmers (skipped if blocked)...
+call node scrape-cdp.js --athletes
+if errorlevel 1 echo   Skipped or stopped early - names stay abbreviated until the next run.
+
+echo.
+echo [4/5] Parsing again with the full names...
+call node parse.js
+if errorlevel 1 goto :failed
+
+echo.
+echo [5/5] Uploading to Firestore...
 call node upload.js
 if errorlevel 1 goto :failed
 

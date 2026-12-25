@@ -51,11 +51,14 @@ The weekly cycle:
 1. **Windows Task Scheduler** launches `refresh.bat` weekly (with catch‑up if the laptop was off).
 2. A debug Chrome opens; the user solves the Cloudflare checkbox **once**.
 3. `scrape-cdp.js` attaches to that Chrome and downloads all clubs' Excel files (throttled, with resume + back‑off). For each club × gender × course it also loads the **relay view** (`stroke=6`) and saves `downloads/POR-<club>_<course>_<gender>.relays.json` with the 4 athletes and the split times of every relay (the Excel has neither). Use `--no-relays` to skip that. A full ~404‑file run completes fine. *(`rotate-downloads.js` can refresh only a batch of the stalest clubs if you ever want lighter runs, but it isn't needed.)*
-4. `parse.js` turns all the Excel files into JSON (top‑10 per event + Hall of Fame).
-5. `upload.js` writes everything to **Firestore**.
-6. The **website reads from Firestore** and is always online — independent of the laptop.
+4. `parse.js` turns all the Excel files into JSON (top‑10 per event + Hall of Fame). Relay athletes arrive abbreviated ("Correia D."); `parse.js` expands them from the club's individual results, and lists the ones it can't (two people with the same surname + initial) in `artifacts/unresolved-athletes.json`.
+5. `node scrape-cdp.js --athletes` opens the page of each of those athletes once and caches `athleteId → full name` in `athletes.json` (permanent, resumable, committed). `parse.js` then runs again so the names are filled in.
+6. `upload.js` writes everything to **Firestore**.
+7. The **website reads from Firestore** and is always online — independent of the laptop.
 
 If some downloads fail (e.g. temporary `502`s), `recover.bat` re‑runs only the missing ones.
+
+If swimrankings.net shows **"No access available — reached the limit for viewing different pages"**, the scraper stops at once (nothing downloaded is lost). Wait a few hours, then run `recover.bat`; `set THROTTLE_MS=8000` slows the pace.
 
 ---
 
@@ -85,9 +88,10 @@ scrape-cdp.js         Downloads swimrankings Excel files via an attached Chrome
 rotate-downloads.js   (optional) Refresh only a batch of the stalest clubs
 parse.js              Excel → JSON (top-10 per event) + Hall of Fame + new-city detector
 upload.js             Uploads parsed JSON to Firestore
-refresh.bat           Weekly: clear → scrape → parse → upload
+refresh.bat           Weekly: clear → scrape → parse → relay-athlete names → parse → upload
 recover.bat           Re-download only files that failed, then re-upload
 known-cities.json     Ledger of meet cities already seen (to flag new foreign ones)
+athletes.json         Cache athleteId → full name for relay swimmers (filled by --athletes)
 
 web/                  Next.js website
   app/                Pages (home, club page + client-side filtering, Hall of Fame)
@@ -110,6 +114,8 @@ web/                  Next.js website
 ```bash
 node scrape-cdp.js   # download (resumes; skips files you already have)
 node parse.js        # build JSON + Hall of Fame
+node scrape-cdp.js --athletes   # full names of relay swimmers parse.js couldn't resolve
+node parse.js        # again, to fill them in
 node upload.js       # push to Firestore
 ```
 
