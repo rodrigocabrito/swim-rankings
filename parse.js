@@ -178,18 +178,35 @@ function shortNameKey(short) {
   return tok.length >= 2 ? `${tok.slice(0, -1).join(' ')} ${tok[tok.length - 1][0]}` : null;
 }
 
-// One scraped relay row -> athletes with their leg time and 50m laps.
+// One scraped relay row -> athletes with their leg time and 50m laps. Splits are
+// looked up by DISTANCE: older results only have a few (e.g. 50m, 100m, 200m, 800m),
+// so a leg time needs the cumulative time at both its start and end distance, and
+// the 50m laps need every 50m split of the leg. Anything missing is simply left out.
 function buildRelayAthletes(row, resolveName) {
   const nAth = row.athletes.length;
-  const sp = row.splits || [];
-  const k = nAth && sp.length && sp.length % nAth === 0 ? sp.length / nAth : 0;
+  const cum = new Map(); // distance (m) -> cumulative time in hundredths
+  for (const x of row.splits || []) {
+    const d = parseInt(x.dist, 10);
+    const c = toCs(x.cum);
+    if (d > 0 && c != null) cum.set(d, c);
+  }
+  const total = cum.size ? Math.max(...cum.keys()) : 0;
+  const legDist = nAth && total % nAth === 0 ? total / nAth : 0;
+  cum.set(0, 0);
   return row.athletes.map((a, i) => {
     const out = { name: resolveName(a.name, a.id), id: a.id };
-    if (k) {
-      const end = toCs(sp[(i + 1) * k - 1].cum);
-      const start = i ? toCs(sp[i * k - 1].cum) : 0;
-      if (end != null && start != null) out.leg = fromCs(end - start);
-      if (k > 1) out.laps = sp.slice(i * k, (i + 1) * k).map((x) => x.lap);
+    if (legDist) {
+      const from = i * legDist;
+      const to = (i + 1) * legDist;
+      if (cum.has(from) && cum.has(to)) out.leg = fromCs(cum.get(to) - cum.get(from));
+      if (legDist > 50) {
+        const laps = [];
+        for (let d = from + 50; d <= to; d += 50) {
+          if (!cum.has(d) || !cum.has(d - 50)) break;
+          laps.push(fromCs(cum.get(d) - cum.get(d - 50)));
+        }
+        if (laps.length === legDist / 50) out.laps = laps;
+      }
     }
     return out;
   });
