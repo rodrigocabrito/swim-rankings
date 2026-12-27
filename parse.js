@@ -281,27 +281,33 @@ function detectNewCities(allCities) {
   fs.writeFileSync(LEDGER, JSON.stringify(merged, null, 2) + '\n');
 }
 
-// Rank a set of athlete records by place-points (desc), tie-break by avg rank.
-// Points equal -> same rank number (like the source Excel). Returns top 10.
+// Rank a set of athlete records. Never ties. Order: place-points (desc), then average
+// place (asc), then who has more 1st places, then more 2nd places, ... up to 10th;
+// only if all of that is identical does the name decide. Returns top 10.
 function rankList(records) {
   const rows = Object.values(records)
     .filter((r) => r.points > 0)
-    .map((r) => ({
-      name: r.name,
-      birthYear: r.birthYear ?? null,
-      points: r.points,
-      events: r.ranks.length,
-      avgRank: r.ranks.length ? Math.round((r.ranks.reduce((a, b) => a + b, 0) / r.ranks.length) * 100) / 100 : null,
-    }));
-  rows.sort(
-    (a, b) => b.points - a.points || (a.avgRank ?? 99) - (b.avgRank ?? 99) || a.name.localeCompare(b.name, 'pt')
-  );
-  const out = [];
-  rows.forEach((r, i) => {
-    const rank = i > 0 && r.points === rows[i - 1].points ? out[i - 1].rank : i + 1;
-    out.push({ rank, ...r });
+    .map((r) => {
+      const counts = Array(TOP_N).fill(0); // counts[0] = number of 1st places, ...
+      for (const p of r.ranks) if (p >= 1 && p <= TOP_N) counts[p - 1]++;
+      const avg = r.ranks.length ? r.ranks.reduce((a, b) => a + b, 0) / r.ranks.length : 99;
+      return {
+        counts,
+        avg,
+        name: r.name,
+        birthYear: r.birthYear ?? null,
+        points: r.points,
+        events: r.ranks.length,
+        avgRank: r.ranks.length ? Math.round(avg * 100) / 100 : null,
+      };
+    });
+  rows.sort((a, b) => {
+    if (b.points !== a.points) return b.points - a.points;
+    if (a.avg !== b.avg) return a.avg - b.avg;
+    for (let i = 0; i < TOP_N; i++) if (a.counts[i] !== b.counts[i]) return b.counts[i] - a.counts[i];
+    return a.name.localeCompare(b.name, 'pt');
   });
-  return out.filter((r) => r.rank <= TOP_N);
+  return rows.slice(0, TOP_N).map(({ counts, avg, ...r }, i) => ({ rank: i + 1, ...r }));
 }
 
 // Build a club+gender Hall of Fame from accumulated place-points.

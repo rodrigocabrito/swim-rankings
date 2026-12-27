@@ -143,7 +143,9 @@ async function abortIfBlocked(page) {
   log('🚫 swimrankings.net says "No access available — reached the limit for viewing different pages".');
   log('   STOPPING NOW so we do not make it worse. Nothing downloaded so far is lost.');
   log('   Wait a few hours (or until tomorrow), then run recover.bat to resume.');
-  log('   Tip: set a slower pace, e.g.  set THROTTLE_MS=8000  before running.');
+  log('   Tip: run slower next time (ms between requests):');
+  log('        PowerShell:  $env:THROTTLE_MS = 10000');
+  log('        cmd / .bat:  set THROTTLE_MS=10000');
   if (resultsRef) {
     try { fs.writeFileSync(path.join(ART_DIR, 'results.json'), JSON.stringify(resultsRef, null, 2)); } catch {}
   }
@@ -227,13 +229,15 @@ async function fetchAthletes(page, THROTTLE) {
   if (!todo.length) { log('Nothing to fetch — no unresolved relay athletes (run parse.js first).'); return; }
   const max = Math.min(todo.length, argLimit);
   log(`Fetching ${max} of ${todo.length} athlete pages...`);
-  let got = 0, serverStreak = 0;
+  let got = 0, serverStreak = 0, noNameStreak = 0;
+  // Every attempt — success or failure — waits the full pace before the next request.
+  const pause = () => sleep(THROTTLE + Math.floor(Math.random() * 1500));
   for (const a of todo.slice(0, max)) {
     try {
       const resp = await page.goto(`https://www.swimrankings.net/index.php?page=athleteDetail&athleteId=${a.id}`, { waitUntil: 'domcontentloaded', timeout: 60000 });
       const httpStatus = resp ? resp.status() : 0;
       await abortIfBlocked(page);
-      if (!(await ensureRealPage(page, `athlete ${a.id}`))) { log(`  ⚠️  ${a.id}: Cloudflare page never cleared`); continue; }
+      if (!(await ensureRealPage(page, `athlete ${a.id}`))) { log(`  ⚠️  ${a.id}: Cloudflare page never cleared`); await pause(); continue; }
       if (await isServerError(page, httpStatus)) {
         serverStreak++;
         log(`  🛑 ${a.id}: server error (HTTP ${httpStatus || '?'})`);
@@ -243,7 +247,15 @@ async function fetchAthletes(page, THROTTLE) {
       }
       serverStreak = 0;
       const r = await page.evaluate(extractAthleteInPage);
-      if (!r.name) { log(`  ⚠️  ${a.id} (${a.name}): no name found on the page`); continue; }
+      if (!r.name) {
+        noNameStreak++;
+        log(`  ⚠️  ${a.id} (${a.name}): no name found on the page (title: "${r.title}")`);
+        // Several empty pages in a row look like the site throttling us, not bad IDs.
+        if (noNameStreak >= 3) { log('🛑 3 pages in a row without a name — the site may be limiting us. Stopping; re-run later.'); break; }
+        await pause();
+        continue;
+      }
+      noNameStreak = 0;
       cache[a.id] = r.name;
       fs.writeFileSync(ATHLETES_FILE, JSON.stringify(cache, null, 2) + '\n');
       got++;
@@ -251,7 +263,7 @@ async function fetchAthletes(page, THROTTLE) {
     } catch (e) {
       log(`  💥 ${a.id}: ${e.message.split('\n')[0]}`);
     }
-    await sleep(THROTTLE + Math.floor(Math.random() * 1500));
+    await pause();
   }
   log(`Saved ${got} athlete names to athletes.json. Now run: node parse.js`);
 }

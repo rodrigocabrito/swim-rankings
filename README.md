@@ -58,7 +58,7 @@ The weekly cycle:
 
 If some downloads fail (e.g. temporary `502`s), `recover.bat` re‑runs only the missing ones.
 
-If swimrankings.net shows **"No access available — reached the limit for viewing different pages"**, the scraper stops at once (nothing downloaded is lost). Wait a few hours, then run `recover.bat`; `set THROTTLE_MS=8000` slows the pace.
+If swimrankings.net shows **"No access available — reached the limit for viewing different pages"**, the scraper stops at once (nothing downloaded is lost). Wait a few hours, then run `recover.bat`; slow the pace first with `$env:THROTTLE_MS = 10000` (PowerShell) or `set THROTTLE_MS=10000` (cmd / `.bat`).
 
 ---
 
