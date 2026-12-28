@@ -419,12 +419,14 @@ tr.relay-detail td { padding-top: 0; padding-bottom: 14px; }
   font-size: 0.88rem; font-variant-numeric: tabular-nums;
 }
 .leg { display: contents; }
-.leg > span { padding: 5px 18px 5px 0; align-self: baseline; }
+/* cells stretch to the row height (so the divider is one unbroken line) and centre their content */
+.leg > span { padding: 5px 18px 5px 0; display: flex; align-items: center; }
 .leg > span:last-child { padding-right: 0; }
 .leg + .leg > span { border-top: 1px solid var(--border); }
 .leg-n { color: var(--muted); font-size: 0.75rem; font-weight: 700; }
 .leg-name { white-space: nowrap; }
-.leg-time { font-weight: 650; text-align: right; }
+.leg-time { font-weight: 650; justify-content: flex-end; }
+.leg-time.none { font-weight: 400; color: var(--muted); }
 .leg-laps { display: flex; gap: 14px; color: var(--muted); font-size: 0.8rem; white-space: nowrap; }
 td.cell-meta { color: var(--muted); font-size: 0.82rem; white-space: nowrap; }
 

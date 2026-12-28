@@ -280,7 +280,7 @@ export default function ClubView({ code, clubName, rankings, hof }) {
                               <div className="leg" key={j}>
                                 <span className="leg-n">{j + 1}</span>
                                 <span className="leg-name">{a.name}</span>
-                                <span className="leg-time">{a.leg ?? ''}</span>
+                                <span className={a.leg ? 'leg-time' : 'leg-time none'}>{a.leg ?? '–'}</span>
                                 <span className="leg-laps">
                                   {(a.laps || []).map((l, k) => (
                                     <span key={k}>{l}</span>
