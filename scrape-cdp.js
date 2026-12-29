@@ -341,8 +341,8 @@ async function main() {
                 // The site has served the other course's export before: check the rows.
                 const bad = checkXlsxContents(saveAs, course, genderLetter(g.code));
                 if (!bad) { status = 'OK'; serverStreak = 0; break; }
-                // Left on disk if every attempt is wrong: parse.js then refuses it (so no
-                // upload), and the next run sees it is wrong and downloads it again.
+                // Left on disk if every attempt is wrong: parse.js then skips it and warns at
+                // the end, and the next run sees it is wrong and downloads it again.
                 log(`  ⚠️  ${label}: downloaded file is wrong (${bad}) — retrying (attempt ${attempt})`);
                 status = 'WRONG_CONTENT';
                 await sleep(8000);
