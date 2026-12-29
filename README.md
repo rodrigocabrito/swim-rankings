@@ -51,14 +51,15 @@ The weekly cycle:
 1. **Windows Task Scheduler** launches `refresh.bat` weekly (with catch‑up if the laptop was off).
 2. A debug Chrome opens; the user solves the Cloudflare checkbox **once**.
 3. `scrape-cdp.js` attaches to that Chrome and downloads all clubs' Excel files (throttled, with resume + back‑off). For each club × gender × course it also loads the **relay view** (`stroke=6`) and saves `downloads/POR-<club>_<course>_<gender>.relays.json` with the 4 athletes and the split times of every relay (the Excel has neither). Use `--no-relays` to skip that. A full ~404‑file run completes fine. *(`rotate-downloads.js` can refresh only a batch of the stalest clubs if you ever want lighter runs, but it isn't needed.)*
-4. `parse.js` turns all the Excel files into JSON (top‑10 per event + Hall of Fame). Relay athletes arrive abbreviated ("Correia D."); `parse.js` expands them from the club's individual results, and lists the ones it can't (two people with the same surname + initial) in `artifacts/unresolved-athletes.json`.
-5. `node scrape-cdp.js --athletes` opens the page of each of those athletes once and caches `athleteId → full name` in `athletes.json` (permanent, resumable, committed). `parse.js` then runs again so the names are filled in.
-6. `upload.js` writes everything to **Firestore**.
-7. The **website reads from Firestore** and is always online — independent of the laptop.
+4. `parse.js` turns all the Excel files into JSON (top‑10 per event + Hall of Fame). Relay athletes arrive abbreviated ("Correia D."); `parse.js` expands them, in this order: (1) the athlete's full name from `athletes.json` (names read earlier from the athlete's own page — exact, always wins); (2) the only swimmer of the same club+gender with that surname + initial in the individual results; (3) when two or more fit, the one who swam individual events at the **same meets (date + city)** as the athlete's relays, but only if exactly one candidate has such evidence over at least 2 meets (an offline check on 112 athletes with a known name got 111 right, so a wrong name is possible, mostly between relatives with the same surname and initial; these are listed in `artifacts/inferred-athletes.json`). Whatever is left stays abbreviated and is listed in `artifacts/unresolved-athletes.json`.
+5. `upload.js` writes everything to **Firestore**.
+6. The **website reads from Firestore** and is always online — independent of the laptop.
 
 If some downloads fail (e.g. temporary `502`s), `recover.bat` re‑runs only the missing ones.
 
-If swimrankings.net shows **"No access available — reached the limit for viewing different pages"**, the scraper stops at once (nothing downloaded is lost). Wait a few hours, then run `recover.bat`; slow the pace first with `$env:THROTTLE_MS = 10000` (PowerShell) or `set THROTTLE_MS=10000` (cmd / `.bat`).
+If swimrankings.net shows **"No access available — reached the limit for viewing different pages"**, the scraper stops at once (nothing downloaded is lost). The site applies that limit on purpose and its notice says automated scraping is restricted and that data access is coordinated through the national federations. Don't retry in a loop or try to work around it: come back much later and run `recover.bat` for what is missing, or ask the federation for official access to the data.
+
+**Relay swimmer names:** `node scrape-cdp.js --athletes` (opens each unresolved athlete's page and caches the full name in `athletes.json`) is **not** part of `refresh.bat` / `recover.bat` any more, because it makes hundreds of extra page views and triggered the limit. Names already in `athletes.json` are still used. Don't run it in batches.
 
 ---
 
@@ -88,10 +89,10 @@ scrape-cdp.js         Downloads swimrankings Excel files via an attached Chrome
 rotate-downloads.js   (optional) Refresh only a batch of the stalest clubs
 parse.js              Excel → JSON (top-10 per event) + Hall of Fame + new-city detector
 upload.js             Uploads parsed JSON to Firestore
-refresh.bat           Weekly: clear → scrape → parse → relay-athlete names → parse → upload
+refresh.bat           Weekly: clear → scrape → parse → upload
 recover.bat           Re-download only files that failed, then re-upload
 known-cities.json     Ledger of meet cities already seen (to flag new foreign ones)
-athletes.json         Cache athleteId → full name for relay swimmers (filled by --athletes)
+athletes.json         Cache athleteId → full name for relay swimmers (names already read from athlete pages; used by parse.js)
 
 web/                  Next.js website
   app/                Pages (home, club page + client-side filtering, Hall of Fame)
@@ -114,8 +115,6 @@ web/                  Next.js website
 ```bash
 node scrape-cdp.js   # download (resumes; skips files you already have)
 node parse.js        # build JSON + Hall of Fame
-node scrape-cdp.js --athletes   # full names of relay swimmers parse.js couldn't resolve
-node parse.js        # again, to fill them in
 node upload.js       # push to Firestore
 ```
 
@@ -135,7 +134,8 @@ npm run dev          # http://localhost:3000
 
 ## Notes & limitations
 
-- The scraping approach depends on swimrankings' current site/Cloudflare behaviour and could break if they change things.
+- The scraping approach depends on swimrankings' current site/Cloudflare behaviour and could break if they change things. The site now publishes a notice restricting automated access, so keep the volume of page views low and prefer official access through the federation.
+- Some relay swimmers still show an abbreviated name ("Rodrigues L."): the club has several swimmers with that surname + initial and the data we already have can't tell them apart.
 - Meet‑country tagging is a manual lookup (the source data has no country field); the parser flags newly‑seen cities so foreign ones can be added to `web/lib/cities.js`.
 - Data freshness is bounded by the weekly cycle and the site's cache — new personal bests appear after the next refresh + revalidation.
 

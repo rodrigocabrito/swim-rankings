@@ -541,7 +541,7 @@ function main() {
     JSON.stringify([...inferred].map(([id, v]) => ({ id, ...v })), null, 2)
   );
   fs.writeFileSync(UNRESOLVED_FILE, JSON.stringify([...unresolved].map(([id, name]) => ({ id, name })), null, 2));
-  if (unresolved.size) log(`  ${unresolved.size} relay athletes still abbreviated — run: node scrape-cdp.js --athletes  (then parse again)`);
+  if (unresolved.size) log(`  ${unresolved.size} relay athletes still abbreviated (ambiguous, kept as is) — see artifacts/unresolved-athletes.json`);
 
   fs.writeFileSync(path.join(OUT_DIR, 'index.json'), JSON.stringify(index, null, 2));
   log(`\nParsed ${files.length} files, ${Object.keys(index.clubs).length} clubs, ${totalEvents} events total.`);

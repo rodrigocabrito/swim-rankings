@@ -142,10 +142,9 @@ async function abortIfBlocked(page) {
   log('');
   log('🚫 swimrankings.net says "No access available — reached the limit for viewing different pages".');
   log('   STOPPING NOW so we do not make it worse. Nothing downloaded so far is lost.');
-  log('   Wait a few hours (or until tomorrow), then run recover.bat to resume.');
-  log('   Tip: run slower next time (ms between requests):');
-  log('        PowerShell:  $env:THROTTLE_MS = 10000');
-  log('        cmd / .bat:  set THROTTLE_MS=10000');
+  log('   This limit is applied on purpose (see the notice on swimrankings.net about automated access).');
+  log('   Do not retry in a loop or try to get around it. Come back much later, or ask the');
+  log('   federation for official access to the data. recover.bat resumes what is missing.');
   if (resultsRef) {
     try { fs.writeFileSync(path.join(ART_DIR, 'results.json'), JSON.stringify(resultsRef, null, 2)); } catch {}
   }
