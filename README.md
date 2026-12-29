@@ -59,7 +59,7 @@ If some downloads fail (e.g. temporary `502`s), `recover.bat` re‑runs only the
 
 If swimrankings.net shows **"No access available — reached the limit for viewing different pages"**, the scraper stops at once (nothing downloaded is lost). The site applies that limit on purpose and its notice says automated scraping is restricted and that data access is coordinated through the national federations. Don't retry in a loop or try to work around it: come back much later and run `recover.bat` for what is missing, or ask the federation for official access to the data.
 
-**Relay swimmer names:** `node scrape-cdp.js --athletes` (opens each unresolved athlete's page and caches the full name in `athletes.json`) is **not** part of `refresh.bat` / `recover.bat` any more, because it makes hundreds of extra page views and triggered the limit. Names already in `athletes.json` are still used. Don't run it in batches.
+**Relay swimmer names:** `node scrape-cdp.js --athletes` (opens each unresolved athlete's page and caches the full name in `athletes.json`) is **not** part of `refresh.bat` / `recover.bat` any more, because it makes hundreds of extra page views and triggered the limit. Names already in `athletes.json` are still used. Don't run it in batches. To fill in a name by hand, open `artifacts/athletes-to-check.md` (rewritten on every `parse.js` run, from local files only): each abbreviated athlete has a link to their page, candidate full names and a ready-to-paste `athletes.json` line.
 
 ---
 

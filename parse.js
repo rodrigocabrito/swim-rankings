@@ -574,7 +574,11 @@ function main() {
     JSON.stringify([...inferred].map(([id, v]) => ({ id, ...v })), null, 2)
   );
   fs.writeFileSync(UNRESOLVED_FILE, JSON.stringify([...unresolved].map(([id, name]) => ({ id, name })), null, 2));
-  if (unresolved.size) log(`  ${unresolved.size} relay athletes still abbreviated (ambiguous, kept as is) — see artifacts/unresolved-athletes.json`);
+  if (unresolved.size) log(`  ${unresolved.size} relay athletes still abbreviated (ambiguous, kept as is) — see artifacts/athletes-to-check.md`);
+  if (unresolved.size) {
+    try { require('child_process').execFileSync(process.execPath, [path.join(__dirname, 'athletes-to-check.js')], { stdio: 'pipe' }); }
+    catch (e) { log('  (could not write artifacts/athletes-to-check.md: ' + String(e.message).split('\n')[0] + ')'); }
+  }
 
   fs.writeFileSync(path.join(OUT_DIR, 'index.json'), JSON.stringify(index, null, 2));
   log(`\nParsed ${files.length} files, ${Object.keys(index.clubs).length} clubs, ${totalEvents} events total.`);
