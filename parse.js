@@ -25,6 +25,7 @@ const UNRESOLVED_FILE = path.join(__dirname, 'artifacts', 'unresolved-athletes.j
 let athleteCache = {};
 try { athleteCache = JSON.parse(fs.readFileSync(ATHLETES_FILE, 'utf8')); } catch {}
 const unresolved = new Map(); // athleteId -> abbreviated name still shown on the site
+const inferred = new Map(); // athleteId -> { short, name, meets, candidates } deduced from meets (not confirmed)
 const OUT_DIR = path.join(__dirname, 'parsed');
 const HOF_DIR = path.join(OUT_DIR, 'hof');
 fs.mkdirSync(OUT_DIR, { recursive: true });
@@ -104,6 +105,9 @@ function parseSheet(ws, sheetName) {
   const top = dataRows.slice(0, TOP_N);
   if (top.length === 0) return null;
   const allNames = dataRows.map((r) => get(r, 'FULLNAME')).filter(Boolean); // whole sheet, not just top 10
+  const allSwims = dataRows // [name, ISO date, city] of every row, for relay name inference
+    .map((r) => [get(r, 'FULLNAME'), toISODate(get(r, 'MEETDATE')), get(r, 'MEETCITY')])
+    .filter((x) => x[0] && x[1] && x[2]);
 
   const type = classifyEvent(sheetName);
   const first = top[0];
@@ -142,6 +146,7 @@ function parseSheet(ws, sheetName) {
     type,
     swimmers,
     _names: allNames, // internal; stripped before writing
+    _swims: allSwims, // internal; stripped before writing
   };
 }
 
@@ -160,6 +165,35 @@ function fromCs(cs) {
 }
 // "4 x 50m Livres" -> "4x50mliv" (same key as the Excel sheet "4 x 50m Liv")
 const relayKey = (t) => String(t).toLowerCase().replace(/\s+/g, '').replace(/^(\d+x\d+m)(\w{3})\w*$/, '$1$2');
+
+// Spelling variants of one person ("Sónia" / "Sonia") count as one candidate.
+function uniqueByFold(set) {
+  const m = new Map();
+  for (const c of set || []) {
+    const f = fold(c);
+    if (!m.has(f) || /[^\x00-\x7f]/.test(c)) m.set(f, c); // prefer the accented spelling
+  }
+  return [...m.values()];
+}
+const MON = { jan: 1, feb: 2, mar: 3, apr: 4, may: 5, jun: 6, jul: 7, aug: 8, sep: 9, oct: 10, nov: 11, dec: 12 };
+function relayMeetKey(date, city) { // "26 Jul 2018" + "Oeiras" -> "2018-07-26|oeiras"
+  const m = String(date || '').match(/(\d{1,2})\s+([A-Za-z]{3})[a-z]*\s+(\d{4})/);
+  if (!m || !MON[m[2].toLowerCase()] || !city) return null;
+  return `${m[3]}-${String(MON[m[2].toLowerCase()]).padStart(2, '0')}-${m[1].padStart(2, '0')}|${fold(city)}`;
+}
+// Inference from meets, used only when the athlete's own page is not cached and
+// the abbreviation fits 2+ swimmers. A candidate who swam an individual event at
+// the same meet (date + city) as the athlete's relays is probably the one. Accepted
+// only when exactly ONE candidate has such evidence and it covers >= MIN_INFER_MEETS
+// different meets (offline test on 263 known athletes: 62/62 correct at 2, 139/141 at 1).
+const MIN_INFER_MEETS = 2;
+function inferName(cands, meets, swims) {
+  if (!meets || !swims) return null;
+  const scored = cands
+    .map((c) => ({ name: c, n: [...meets].filter((m) => (swims.get(fold(c)) || new Set()).has(m)).length }))
+    .filter((x) => x.n > 0);
+  return scored.length === 1 && scored[0].n >= MIN_INFER_MEETS ? scored[0] : null;
+}
 
 // Relay athletes come abbreviated ("Padrela J."). Resolve them to the full name
 // ("PADRELA, Joao Esteves") using the names in the same club+gender's individual
@@ -214,7 +248,7 @@ function buildRelayAthletes(row, resolveName) {
 
 // Attach athletes/legs to the Excel's relay rows. Rows are matched by time
 // (same order in both sources); anything that doesn't match is left as-is.
-function mergeRelays(events, relaysFile, pool) {
+function mergeRelays(events, relaysFile, pool, ctx = {}) {
   let matched = 0, total = 0, resolved = 0, names = 0;
   const resolveName = (short, id) => {
     names++;
@@ -223,10 +257,18 @@ function mergeRelays(events, relaysFile, pool) {
       resolved++;
       return athleteCache[id];
     }
-    const set = pool && pool.get(shortNameKey(short));
-    if (set && set.size === 1) {
+    const cands = uniqueByFold(pool && pool.get(shortNameKey(short)));
+    if (cands.length === 1) {
       resolved++;
-      return [...set][0];
+      return cands[0];
+    }
+    if (cands.length > 1 && id) {
+      const inf = inferName(cands, ctx.meets && ctx.meets.get(String(id)), ctx.swims);
+      if (inf) {
+        resolved++;
+        inferred.set(String(id), { short, name: inf.name, meets: inf.n, candidates: cands.length });
+        return inf.name;
+      }
     }
     if (id) unresolved.set(String(id), short);
     return short;
@@ -380,6 +422,7 @@ function main() {
   const allCities = new Set();
   const hof = {}; // `${code}_${gender}` -> { club, gender, byStroke }
   const pools = {}; // `${code}_${gender}` -> Map(shortKey -> Set(fullName)), for relay athlete names
+  const swimsBy = {}; // `${code}_${gender}` -> Map(fold(fullName) -> Set('date|city')), meet evidence
   const pending = []; // files written after the loop (relay merge needs the pools of both courses)
 
   for (const fn of files) {
@@ -404,7 +447,15 @@ function main() {
           if (k) (pool.get(k) || pool.set(k, new Set()).get(k)).add(nm);
         }
       }
+      if (parsed.type !== 'relay') {
+        const sm = (swimsBy[`${meta.code}_${meta.gender}`] ||= new Map());
+        for (const [nm, d, c] of parsed._swims) {
+          const k = fold(nm);
+          (sm.get(k) || sm.set(k, new Set()).get(k)).add(`${d}|${fold(c)}`);
+        }
+      }
       delete parsed._names;
+      delete parsed._swims;
       events.push(parsed);
     }
 
@@ -444,12 +495,29 @@ function main() {
 
   // Merge relay athletes + splits (optional; scraped separately), then write the files.
   let relayRows = 0, relayMatched = 0, namesAll = 0, namesFull = 0;
+  // Pre-pass: every meet (date|city) each relay athlete id appears at, per club+gender (LCM + SCM).
+  const relayData = {}, meetsBy = {};
+  for (const { fn, hkey } of pending) {
+    const rp = path.join(DL_DIR, fn.replace(/\.xlsx$/i, '.relays.json'));
+    if (!fs.existsSync(rp)) continue;
+    try {
+      relayData[fn] = JSON.parse(fs.readFileSync(rp, 'utf8'));
+    } catch { continue; }
+    const mm = (meetsBy[hkey] ||= new Map());
+    for (const ev of relayData[fn].events || []) for (const row of ev.rows || []) {
+      const mk = relayMeetKey(row.date, row.city);
+      if (!mk) continue;
+      for (const a of row.athletes || []) {
+        if (!a.id) continue;
+        (mm.get(String(a.id)) || mm.set(String(a.id), new Set()).get(String(a.id))).add(mk);
+      }
+    }
+  }
   for (const { fn, outName, out, hkey } of pending) {
     let relayNote = '';
-    const relaysPath = path.join(DL_DIR, fn.replace(/\.xlsx$/i, '.relays.json'));
-    if (fs.existsSync(relaysPath)) {
+    if (relayData[fn]) {
       try {
-        const r = mergeRelays(out.events, JSON.parse(fs.readFileSync(relaysPath, 'utf8')), pools[hkey]);
+        const r = mergeRelays(out.events, relayData[fn], pools[hkey], { meets: meetsBy[hkey], swims: swimsBy[hkey] });
         relayRows += r.total; relayMatched += r.matched; namesAll += r.names; namesFull += r.resolved;
         relayNote = ` · relay athletes ${r.matched}/${r.total}`;
         if (r.matched < r.total) log(`  ⚠️  ${fn}: only ${r.matched}/${r.total} relay rows matched`);
@@ -464,7 +532,14 @@ function main() {
     log(`\nRelays: ${relayMatched}/${relayRows} rows matched; ${namesFull}/${namesAll} athlete names resolved to full names (rest stay abbreviated).`);
   }
 
+  if (inferred.size) {
+    log(`  ${inferred.size} relay athletes named by meet evidence (not confirmed on their page) — see artifacts/inferred-athletes.json`);
+  }
   fs.mkdirSync(path.dirname(UNRESOLVED_FILE), { recursive: true });
+  fs.writeFileSync(
+    path.join(path.dirname(UNRESOLVED_FILE), 'inferred-athletes.json'),
+    JSON.stringify([...inferred].map(([id, v]) => ({ id, ...v })), null, 2)
+  );
   fs.writeFileSync(UNRESOLVED_FILE, JSON.stringify([...unresolved].map(([id, name]) => ({ id, name })), null, 2));
   if (unresolved.size) log(`  ${unresolved.size} relay athletes still abbreviated — run: node scrape-cdp.js --athletes  (then parse again)`);
 
