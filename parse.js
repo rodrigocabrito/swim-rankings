@@ -16,6 +16,7 @@
 const XLSX = require('xlsx');
 const fs = require('fs');
 const path = require('path');
+const { checkXlsxContents } = require('./check-download');
 
 const DL_DIR = path.join(__dirname, 'downloads');
 // athleteId -> full name, filled by `node scrape-cdp.js --athletes` for relay swimmers
@@ -423,6 +424,22 @@ function main() {
   if (files.length === 0) {
     log('No downloaded files found in', DL_DIR);
     return;
+  }
+
+  // Refuse files whose rows are for another course/gender than their name says (the
+  // site once served the LCM export for an SCM request). Checked before anything is
+  // written, so parsed/ keeps the last good output and refresh/recover stop before upload.
+  const wrong = [];
+  for (const fn of files) {
+    const meta = parseFileName(fn);
+    const bad = meta && checkXlsxContents(path.join(DL_DIR, fn), meta.course, meta.gender);
+    if (bad) wrong.push(`${fn}: ${bad}`);
+  }
+  if (wrong.length) {
+    log(`\n🛑 ${wrong.length} downloaded file(s) hold the wrong course/gender — nothing written:`);
+    wrong.forEach((w) => log('   ' + w));
+    log('   Run recover.bat: the scraper sees these are wrong and downloads them again.');
+    process.exit(1);
   }
 
   const index = { generatedAt: new Date().toISOString(), clubs: {} };

@@ -15,6 +15,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
+const { checkXlsxContents, genderLetter } = require('./check-download');
 
 const CLUBS = JSON.parse(fs.readFileSync(path.join(__dirname, 'clubs.json'), 'utf8'));
 const GENDERS = [
@@ -293,7 +294,13 @@ async function main() {
         const saveAs = path.join(DL_DIR, `POR-${label}.xlsx`);
 
         const relaysAs = path.join(DL_DIR, `POR-${label}.relays.json`);
-        const haveXlsx = fs.existsSync(saveAs) && fs.statSync(saveAs).size >= 3000;
+        let haveXlsx = fs.existsSync(saveAs) && fs.statSync(saveAs).size >= 3000;
+        // A file on disk that holds the wrong course/gender counts as missing, so a
+        // re-run (recover.bat) fetches it again.
+        if (haveXlsx) {
+          const bad = checkXlsxContents(saveAs, course, genderLetter(g.code));
+          if (bad) { log(`  ⚠️  ${label}: existing file is wrong (${bad}) — downloading again`); haveXlsx = false; }
+        }
         const haveRelays = SKIP_RELAYS || fs.existsSync(relaysAs);
 
         // Resume: skip what's already downloaded so a re-run only fetches what's
@@ -330,7 +337,17 @@ async function main() {
                 continue;
               }
               bytes = await findAndDownload(page, saveAs);
-              if (bytes > 0) { status = 'OK'; serverStreak = 0; break; }
+              if (bytes > 0) {
+                // The site has served the other course's export before: check the rows.
+                const bad = checkXlsxContents(saveAs, course, genderLetter(g.code));
+                if (!bad) { status = 'OK'; serverStreak = 0; break; }
+                // Left on disk if every attempt is wrong: parse.js then refuses it (so no
+                // upload), and the next run sees it is wrong and downloads it again.
+                log(`  ⚠️  ${label}: downloaded file is wrong (${bad}) — retrying (attempt ${attempt})`);
+                status = 'WRONG_CONTENT';
+                await sleep(8000);
+                continue;
+              }
               status = 'NO_DOWNLOAD';
               await sleep(8000);
             } catch (e) {
