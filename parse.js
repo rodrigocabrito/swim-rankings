@@ -426,20 +426,15 @@ function main() {
     return;
   }
 
-  // Refuse files whose rows are for another course/gender than their name says (the
-  // site once served the LCM export for an SCM request). Checked before anything is
-  // written, so parsed/ keeps the last good output and refresh/recover stop before upload.
-  const wrong = [];
+  // Files whose rows are for another course/gender than their name says (the site once
+  // served the LCM export for an SCM request) are NOT parsed — that would publish the
+  // wrong times — but they no longer stop the run: everything else is parsed, parsed/ keeps
+  // that file's last good output, and a warning is printed at the very end.
+  const wrong = new Map(); // file name -> reason
   for (const fn of files) {
     const meta = parseFileName(fn);
     const bad = meta && checkXlsxContents(path.join(DL_DIR, fn), meta.course, meta.gender);
-    if (bad) wrong.push(`${fn}: ${bad}`);
-  }
-  if (wrong.length) {
-    log(`\n🛑 ${wrong.length} downloaded file(s) hold the wrong course/gender — nothing written:`);
-    wrong.forEach((w) => log('   ' + w));
-    log('   Run recover.bat: the scraper sees these are wrong and downloads them again.');
-    process.exit(1);
+    if (bad) wrong.set(fn, bad);
   }
 
   const index = { generatedAt: new Date().toISOString(), clubs: {} };
@@ -454,6 +449,18 @@ function main() {
     const meta = parseFileName(fn);
     if (!meta) {
       log('  skip (bad name):', fn);
+      continue;
+    }
+    if (wrong.has(fn)) {
+      // Keep this club/course in the site index using its last good output, if there is one.
+      const prev = path.join(OUT_DIR, `${meta.code}_${meta.course}_${meta.gender}.json`);
+      if (fs.existsSync(prev)) {
+        try {
+          const old = JSON.parse(fs.readFileSync(prev, 'utf8'));
+          index.clubs[meta.code] = index.clubs[meta.code] || { code: meta.code, name: (old.club && old.club.name) || meta.code, files: [] };
+          index.clubs[meta.code].files.push({ course: meta.course, gender: meta.gender, events: old.eventCount || 0, file: path.basename(prev) });
+        } catch (e) { /* unreadable previous output: leave it out */ }
+      }
       continue;
     }
     const wb = XLSX.readFile(path.join(DL_DIR, fn), { cellDates: true });
@@ -581,7 +588,7 @@ function main() {
   }
 
   fs.writeFileSync(path.join(OUT_DIR, 'index.json'), JSON.stringify(index, null, 2));
-  log(`\nParsed ${files.length} files, ${Object.keys(index.clubs).length} clubs, ${totalEvents} events total.`);
+  log(`\nParsed ${files.length - wrong.size} files, ${Object.keys(index.clubs).length} clubs, ${totalEvents} events total.`);
   log('Output in parsed/');
 
   // Hall of Fame: one doc per club+gender (place-points, LCM+SCM combined).
@@ -593,6 +600,14 @@ function main() {
   log(`Hall of Fame: ${hofCount} club+gender docs in parsed/hof/`);
 
   detectNewCities(allCities);
+
+  if (wrong.size) {
+    log(`\n⚠️  ${wrong.size} downloaded file(s) hold the wrong course/gender and were NOT parsed:`);
+    for (const [fn, why] of wrong) log(`   ${fn}: ${why}`);
+    log('   Their last good output in parsed/ was kept as is, but the Hall of Fame docs of those clubs');
+    log('   are built without them. Replace the files (recover.bat, or save the right Excel in downloads/)');
+    log('   and run parse.js again.');
+  }
 }
 
 main();
