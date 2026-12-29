@@ -1,6 +1,7 @@
 import './globals.css';
 import { LangProvider } from '../lib/i18n';
 import { SiteHeader, SiteFooter } from './SiteChrome';
+import { Analytics } from '@vercel/analytics/next';
 
 export const metadata = {
   title: 'Rankings de Natação — Portugal',
@@ -30,6 +31,7 @@ export default function RootLayout({ children }) {
           <main className="container">{children}</main>
           <SiteFooter />
         </LangProvider>
+        <Analytics />
       </body>
     </html>
   );
