@@ -25,6 +25,7 @@ const UNRESOLVED_FILE = path.join(__dirname, 'artifacts', 'unresolved-athletes.j
 let athleteCache = {};
 try { athleteCache = JSON.parse(fs.readFileSync(ATHLETES_FILE, 'utf8')); } catch {}
 const unresolved = new Map(); // athleteId -> abbreviated name still shown on the site
+const nameById = new Map(); // athleteId -> full name found in ANY club (same id = same person), reused where that club alone can't tell
 const inferred = new Map(); // athleteId -> { short, name, meets, candidates } deduced from meets (not confirmed)
 const OUT_DIR = path.join(__dirname, 'parsed');
 const HOF_DIR = path.join(OUT_DIR, 'hof');
@@ -260,6 +261,7 @@ function mergeRelays(events, relaysFile, pool, ctx = {}) {
     const cands = uniqueByFold(pool && pool.get(shortNameKey(short)));
     if (cands.length === 1) {
       resolved++;
+      if (id) nameById.set(String(id), cands[0]);
       return cands[0];
     }
     if (cands.length > 1 && id) {
@@ -267,8 +269,14 @@ function mergeRelays(events, relaysFile, pool, ctx = {}) {
       if (inf) {
         resolved++;
         inferred.set(String(id), { short, name: inf.name, meets: inf.n, candidates: cands.length });
+        nameById.set(String(id), inf.name);
         return inf.name;
       }
+    }
+    // 3) the same athleteId was resolved in another club/gender (relays for two clubs).
+    if (id && nameById.has(String(id))) {
+      resolved++;
+      return nameById.get(String(id));
     }
     if (id) unresolved.set(String(id), short);
     return short;
@@ -513,6 +521,14 @@ function main() {
       }
     }
   }
+  // Pass 1 (dry run): learn which athleteIds resolve in some club, so a club that can't
+  // tell by itself can reuse the name. Pass 2 below does the real merge and writes.
+  for (const { fn, out, hkey } of pending) {
+    if (!relayData[fn]) continue;
+    try { mergeRelays(out.events, relayData[fn], pools[hkey], { meets: meetsBy[hkey], swims: swimsBy[hkey] }); } catch {}
+  }
+  unresolved.clear();
+  inferred.clear();
   for (const { fn, outName, out, hkey } of pending) {
     let relayNote = '';
     if (relayData[fn]) {
